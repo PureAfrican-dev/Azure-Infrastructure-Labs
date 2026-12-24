@@ -5,11 +5,13 @@ on:
     branches: [main]
     paths:
       - 'main.bicep'
+      - 'lab02-secure-storage.bicep'
       - '.github/workflows/validate.yml'
   pull_request:
     branches: [main]
     paths:
       - 'main.bicep'
+      - 'lab02-secure-storage.bicep'
       - '.github/workflows/validate.yml'
   workflow_dispatch:
 
@@ -77,4 +79,76 @@ jobs:
           app_denied = rules["DenyUnsolicitedAppIngress"]
           assert app_denied["access"] == "Deny" and app_denied["direction"] == "Inbound"
           print("PASS: compiled template contains only the expected VNet, two subnet NSGs, and intended ingress rules.")
+          PY
+
+  storage-and-identity:
+    name: Compile and inspect secure storage and managed identity
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Lint and compile secure storage (no Azure login)
+        shell: bash
+        run: |
+          set -euo pipefail
+          bicep lint lab02-secure-storage.bicep
+          bicep build lab02-secure-storage.bicep --outfile "$RUNNER_TEMP/storage.json"
+      - name: Assert security and least-privilege properties
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - "$RUNNER_TEMP/storage.json" <<'PY'
+          import collections
+          import json
+          import sys
+          with open(sys.argv[1], encoding="utf-8") as file:
+              template = json.load(file)
+          resources = template["resources"]
+          kinds = collections.Counter(r["type"].lower() for r in resources)
+          expected = {
+              "microsoft.storage/storageaccounts": 1,
+              "microsoft.storage/storageaccounts/blobservices": 1,
+              "microsoft.storage/storageaccounts/blobservices/containers": 1,
+              "microsoft.managedidentity/userassignedidentities": 1,
+              "microsoft.authorization/roleassignments": 1,
+          }
+          assert kinds == expected, f"Unexpected resources: {kinds}"
+          by_type = {r["type"].lower(): r for r in resources}
+          props = by_type["microsoft.storage/storageaccounts"]["properties"]
+          for field, value in {
+              "supportsHttpsTrafficOnly": True,
+              "minimumTlsVersion": "TLS1_2",
+              "allowBlobPublicAccess": False,
+              "allowSharedKeyAccess": False,
+              "defaultToOAuthAuthentication": True,
+              "allowCrossTenantReplication": False,
+              "publicNetworkAccess": "Disabled",
+          }.items():
+              assert props[field] == value, f"Unexpected {field}: {props[field]}"
+          assert props["networkAcls"]["defaultAction"] == "Deny"
+          assert props["networkAcls"]["bypass"] == "None"
+          assert props["encryption"]["keySource"] == "Microsoft.Storage"
+          assert props["encryption"]["services"]["blob"]["enabled"] is True
+          blob = by_type["microsoft.storage/storageaccounts/blobservices"]["properties"]
+          assert blob["isVersioningEnabled"] is True
+          for field in ("deleteRetentionPolicy", "containerDeleteRetentionPolicy"):
+              assert blob[field]["enabled"] is True and blob[field]["days"] == 14
+          container = by_type["microsoft.storage/storageaccounts/blobservices/containers"]
+          assert container["properties"]["publicAccess"] == "None"
+          assignment = by_type["microsoft.authorization/roleassignments"]
+          scope = assignment.get("scope", "").lower()
+          assert "containers" in scope and "portfolio-data" in scope, scope
+          role = assignment["properties"]
+          assert role["principalType"] == "ServicePrincipal"
+          principal = role["principalId"].lower()
+          assert "userassignedidentities" in principal and "principalid" in principal, principal
+          role_expr = role["roleDefinitionId"]
+          if "variables('blobDataReaderRole')" in role_expr:
+              role_expr = template["variables"]["blobDataReaderRole"]
+          assert "2a2b9908-6ea1-4ae2-8e65-a410df84e7d1" in role_expr.lower(), role_expr
+          assert set(template["outputs"]) == {"storageAccountName", "containerName", "managedIdentityId"}
+          print("PASS: storage is nonpublic, keyless, encrypted, recoverable, and the sole role assignment is a container-scoped Blob Data Reader for the managed identity.")
           PY
