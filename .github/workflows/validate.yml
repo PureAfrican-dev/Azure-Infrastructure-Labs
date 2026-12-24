@@ -5,13 +5,13 @@ on:
     branches: [main]
     paths:
       - 'main.bicep'
-      - 'lab02-secure-storage.bicep'
+      - 'lab*.bicep'
       - '.github/workflows/validate.yml'
   pull_request:
     branches: [main]
     paths:
       - 'main.bicep'
-      - 'lab02-secure-storage.bicep'
+      - 'lab*.bicep'
       - '.github/workflows/validate.yml'
   workflow_dispatch:
 
@@ -151,4 +151,81 @@ jobs:
           assert "2a2b9908-6ea1-4ae2-8e65-a410df84e7d1" in role_expr.lower(), role_expr
           assert set(template["outputs"]) == {"storageAccountName", "containerName", "managedIdentityId"}
           print("PASS: storage is nonpublic, keyless, encrypted, recoverable, and the sole role assignment is a container-scoped Blob Data Reader for the managed identity.")
+          PY
+
+  operations-and-governance:
+    name: Compile and inspect monitoring, backup and governance templates
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Lint and compile the three operational labs (offline)
+        shell: bash
+        run: |
+          set -euo pipefail
+          for file in lab03-monitoring lab04-backup-recovery lab05-policy-governance; do
+            bicep lint "$file.bicep"
+            bicep build "$file.bicep" --outfile "$RUNNER_TEMP/$file.json"
+          done
+      - name: Assert monitoring, recovery and governance boundaries
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - "$RUNNER_TEMP" <<'PY'
+          import collections
+          import json
+          import pathlib
+          import sys
+          root = pathlib.Path(sys.argv[1])
+          def load(name, types):
+              template = json.loads((root / (name + ".json")).read_text(encoding="utf-8"))
+              resources = template["resources"]
+              actual = collections.Counter(r["type"].lower() for r in resources)
+              assert actual == collections.Counter(types), f"{name}: unexpected resource types {actual}"
+              assert template["$schema"].endswith("/2019-04-01/deploymentTemplate.json#"), template["$schema"]
+              return template, {r["type"].lower(): r for r in resources}
+
+          monitor, resources = load("lab03-monitoring", ["microsoft.operationalinsights/workspaces", "microsoft.insights/diagnosticsettings"])
+          workspace = resources["microsoft.operationalinsights/workspaces"]["properties"]
+          assert workspace["retentionInDays"] == 30
+          assert workspace["features"]["disableLocalAuth"] is True
+          assert workspace["features"]["enableLogAccessUsingOnlyResourcePermissions"] is True
+          assert workspace["workspaceCapping"]["dailyQuotaGb"] == 1
+          diagnostic = resources["microsoft.insights/diagnosticsettings"]
+          assert "blobservices" in diagnostic["scope"].lower() and "storageaccountname" in diagnostic["scope"].lower()
+          props = diagnostic["properties"]
+          assert props["logAnalyticsDestinationType"] == "Dedicated"
+          assert "microsoft.operationalinsights/workspaces" in props["workspaceId"].lower()
+          assert {log["category"] for log in props["logs"]} == {"StorageRead", "StorageWrite", "StorageDelete"}
+          assert len(props["logs"]) == 3 and all(log["enabled"] is True for log in props["logs"])
+          assert not {"storageAccountId", "eventHubAuthorizationRuleId", "marketplacePartnerId"}.intersection(props)
+          print("PASS: monitoring destinations and storage log categories are constrained.")
+
+          backup, resources = load("lab04-backup-recovery", ["microsoft.recoveryservices/vaults", "microsoft.recoveryservices/vaults/backuppolicies"])
+          vault = resources["microsoft.recoveryservices/vaults"]["properties"]
+          assert vault["publicNetworkAccess"] == "Disabled"
+          assert vault["securitySettings"]["softDeleteSettings"] == {"softDeleteState": "Enabled", "softDeleteRetentionPeriodInDays": 14}
+          assert vault["securitySettings"]["immutabilitySettings"]["state"] == "Unlocked"
+          policy = resources["microsoft.recoveryservices/vaults/backuppolicies"]["properties"]
+          assert policy["backupManagementType"] == "AzureIaasVM" and policy["policyType"] == "V1"
+          assert policy["timeZone"] == "UTC" and policy["instantRpRetentionRangeInDays"] == 2
+          assert policy["schedulePolicy"]["scheduleRunFrequency"] == "Daily"
+          schedule = policy["schedulePolicy"]["scheduleRunTimes"]
+          daily = policy["retentionPolicy"]["dailySchedule"]
+          assert len(schedule) == 1 and schedule[0].endswith("T02:00:00Z")
+          assert daily["retentionTimes"] == schedule and daily["retentionDuration"] == {"count": 30, "durationType": "Days"}
+          print("PASS: recovery vault and daily policy defined without VM enrollment or irreversible lock.")
+
+          governance, resources = load("lab05-policy-governance", ["microsoft.authorization/policyassignments"])
+          assignment = resources["microsoft.authorization/policyassignments"]
+          assert not assignment.get("scope"), "Policy must stay at the deployment resource group"
+          props = assignment["properties"]
+          assert props["enforcementMode"] == "DoNotEnforce"
+          assert "e56962a6-4747-49cd-b67b-bf8b01975c4c" in props["policyDefinitionId"].lower()
+          assert props["parameters"]["listOfAllowedLocations"]["value"] == "[parameters('allowedLocations')]"
+          assert not assignment.get("identity")
+          print("PASS: Allowed locations is compliance evaluation only, with no managed identity or wider scope.")
           PY
