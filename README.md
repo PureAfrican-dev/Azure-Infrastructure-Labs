@@ -1,5 +1,7 @@
 # Azure Infrastructure Labs
 
+[![Bicep validation](https://github.com/PureAfrican-dev/Azure-Infrastructure-Labs/actions/workflows/validate.yml/badge.svg)](https://github.com/PureAfrican-dev/Azure-Infrastructure-Labs/actions/workflows/validate.yml)
+
 **Lab 01 — segmented virtual network with Bicep**
 
 This independent portfolio lab demonstrates infrastructure-as-code design, subnet planning, network security group (NSG) rule priorities and validation before change. It uses a fictional network and does not represent an employer's production architecture.
@@ -50,7 +52,7 @@ Review the full preview for unexpected updates or deletions. Do not use a shared
 
 ## Scope and limitations
 
-This is a network-segmentation illustration, not a production security baseline. It does not configure egress controls, routing, private DNS, monitoring, workload identity, TLS termination, or application authorization. NSGs control network flows; they do not validate the identity or authorization of a workload. Compilation and Azure what-if validation are pending, and no Azure resources have been deployed for this public example.
+This is a network-segmentation illustration, not a production security baseline. It does not configure egress controls, routing, private DNS, monitoring, workload identity, TLS termination, or application authorization. NSGs control network flows; they do not validate the identity or authorization of a workload. Offline lint, compilation, and resource-scope assertions passed in the [initial GitHub Actions run](https://github.com/PureAfrican-dev/Azure-Infrastructure-Labs/actions/runs/51499421577). Azure what-if, real connectivity and deployment remain untested; no Azure resources have been deployed for this example.
 
 ## Profile
 
