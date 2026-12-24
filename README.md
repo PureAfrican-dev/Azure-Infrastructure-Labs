@@ -2,7 +2,9 @@
 
 [![Bicep validation](https://github.com/PureAfrican-dev/Azure-Infrastructure-Labs/actions/workflows/validate.yml/badge.svg)](https://github.com/PureAfrican-dev/Azure-Infrastructure-Labs/actions/workflows/validate.yml)
 
-**Portfolio labs**
+I'm expanding my Azure administration experience into infrastructure as code. These five AI-assisted practice examples use Bicep to explore network design, access control, monitoring, backup policies and governance. They are fictional labs, not production templates. [Offline validation results](https://github.com/PureAfrican-dev/Azure-Infrastructure-Labs/actions/runs/51501363144).
+
+## Lab index
 
 | Lab | Focus | Source |
 | --- | --- | --- |
@@ -14,7 +16,7 @@
 
 ## Lab 01 — segmented virtual network with Bicep
 
-This independent portfolio lab demonstrates infrastructure-as-code design, subnet planning, network security group (NSG) rule priorities and validation before change. It uses a fictional network and does not represent an employer's production architecture.
+The focus here is subnet planning and network security group (NSG) rule priorities. The template shows a simple segmented network with an explicit HTTPS exception.
 
 ## Architecture
 
@@ -113,7 +115,7 @@ Microsoft Learn: [Storage resource reference](https://learn.microsoft.com/en-us/
 
 [Source: lab03-monitoring.bicep](lab03-monitoring.bicep) · [Expanded CI run](https://github.com/PureAfrican-dev/Azure-Infrastructure-Labs/actions/runs/51501363144)
 
-**Operational problem:** access failures and service health issues need evidence, not assumptions. This lab applies the troubleshooting approach used in hybrid administration and phased security monitoring to an Azure Storage workload.
+When troubleshooting access or service health issues, logs help narrow down the cause. This example explores collecting storage diagnostics and querying access failures.
 
 The template creates a Log Analytics workspace (30-day retention, local authentication disabled, resource-context permissions supported) and routes read, write and delete logs from an explicitly named **existing Lab 02 blob service** into the resource-specific StorageBlobLogs table. It sets a 1 GB daily workspace ingestion cap as an intentional lab safeguard, not a spending guarantee; logs can be delayed or lost when a cap is reached. Public ingestion and query network controls remain at service defaults and need separate private-access design for production. No real account or log data is included.
 
@@ -158,13 +160,13 @@ Microsoft Learn: [Workspace resource](https://learn.microsoft.com/en-us/azure/te
 
 [Source: lab04-backup-recovery.bicep](lab04-backup-recovery.bicep) · [Expanded CI run](https://github.com/PureAfrican-dev/Azure-Infrastructure-Labs/actions/runs/51501363144)
 
-**Operational problem:** a backup job is not proof that a service can be recovered. This lab reflects experience with business-critical file recovery and data migration while illustrating Azure VM backup policy design.
+Recovering files after a server failure taught me why restore testing matters. This example explores Azure VM backup policy configuration and what a future recovery exercise should verify.
 
 | Design choice | Lab value |
 | --- | --- |
 | Vault | Recovery Services vault; public network access disabled |
 | Backup schedule | Daily at 02:00 UTC |
-| Retention | 30 daily recovery points; 2-day instant-restore snapshot retention |
+| Retention | 30-day retention for daily recovery points; 2-day instant-restore snapshot retention (policy configuration only) |
 | Vault safeguards | Soft delete enabled for 14 days; immutability enabled in Unlocked mode for review |
 | RPO / RTO | Illustrative targets: 24-hour RPO / 4-hour RTO; neither is measured |
 | Scope | Vault and backup policy only; no VM, protected item, restore, or irreversible lock |
@@ -185,7 +187,7 @@ Microsoft Learn: [Recovery Services vault resource](https://learn.microsoft.com/
 
 [Source: lab05-policy-governance.bicep](lab05-policy-governance.bicep) · [Expanded CI run](https://github.com/PureAfrican-dev/Azure-Infrastructure-Labs/actions/runs/51501363144)
 
-**Operational problem:** broad security changes require a pilot, evidence, exceptions and change approval. This example mirrors practical phased hardening and lifecycle review principles without using any employer resources.
+I prefer to review the impact of a security control before enforcing it broadly. This example explores assigning Azure Policy in non-enforcing mode first.
 
 The resource-group-scoped template assigns Microsoft's built-in Allowed locations policy using a caller-supplied approved region list (default: the lab resource group's location). Enforcement mode is **DoNotEnforce** so a future assignment evaluates compliance without denying creates or updates. It creates no policy identity, remediation task, role assignment or broader-scope policy.
 
@@ -203,7 +205,7 @@ Microsoft Learn: [Policy assignment structure](https://learn.microsoft.com/en-us
 
 ## Reproducibility and deployment boundaries
 
-Every Bicep file is compiled and inspected by the [GitHub Actions workflow](https://github.com/PureAfrican-dev/Azure-Infrastructure-Labs/actions/workflows/validate.yml). The workflow has read-only repository permissions and requires no Azure credentials. It does not run what-if, grant access, trigger alerts, enroll workloads, apply governance enforcement, or deploy resources. The badge reflects the latest actual run. These are learning and portfolio exercises based on real infrastructure administration concepts, not a claim of production implementation of these exact templates.
+Every Bicep file is compiled and inspected by the [GitHub Actions workflow](https://github.com/PureAfrican-dev/Azure-Infrastructure-Labs/actions/workflows/validate.yml). The workflow has read-only repository permissions and requires no Azure credentials. It does not run what-if, grant access, trigger alerts, enroll workloads, apply governance enforcement, or deploy resources. The badge reflects the latest actual run. These are learning exercises. No templates have been deployed to Azure, and live connectivity, log queries, recovery, and compliance evaluation remain untested.
 
 ## Profile
 
