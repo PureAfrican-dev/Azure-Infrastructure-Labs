@@ -1,0 +1,80 @@
+name: Bicep validation
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'main.bicep'
+      - '.github/workflows/validate.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'main.bicep'
+      - '.github/workflows/validate.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compile-and-inspect:
+    name: Compile and inspect networking template
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Show installed Bicep version
+        run: bicep --version
+      - name: Lint and compile locally (no Azure login)
+        shell: bash
+        run: |
+          set -euo pipefail
+          bicep lint main.bicep
+          bicep build main.bicep --outfile "$RUNNER_TEMP/main.json"
+      - name: Check compiled ARM resource scope and NSG rules
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - "$RUNNER_TEMP/main.json" <<'PY'
+          import collections
+          import json
+          import sys
+
+          with open(sys.argv[1], encoding="utf-8") as file:
+              template = json.load(file)
+          resources = template["resources"]
+          resource_types = collections.Counter(r["type"].lower() for r in resources)
+          assert resource_types == {
+              "microsoft.network/networksecuritygroups": 2,
+              "microsoft.network/virtualnetworks": 1,
+          }, f"Unexpected resource types: {resource_types}"
+
+          vnet = next(r for r in resources if r["type"].lower().endswith("/virtualnetworks"))
+          subnets = vnet["properties"]["subnets"]
+          assert {s["name"] for s in subnets} == {"app", "data"}
+          assert len(subnets) == 2
+          assert all(s["properties"]["networkSecurityGroup"]["id"] for s in subnets)
+
+          rules = {
+              rule["name"]: rule["properties"]
+              for resource in resources
+              if resource["type"].lower().endswith("/networksecuritygroups")
+              for rule in resource["properties"]["securityRules"]
+          }
+          assert set(rules) == {
+              "AllowAppSubnetHttps", "DenyOtherDataIngress", "DenyUnsolicitedAppIngress"
+          }
+          allowed = rules["AllowAppSubnetHttps"]
+          assert allowed["direction"] == "Inbound" and allowed["access"] == "Allow"
+          assert allowed["protocol"].lower() == "tcp" and allowed["destinationPortRange"] == "443"
+          denied = rules["DenyOtherDataIngress"]
+          assert denied["access"] == "Deny" and denied["direction"] == "Inbound"
+          assert denied["priority"] > allowed["priority"]
+          assert denied["sourceAddressPrefix"] == "*" and denied["destinationPortRange"] == "*"
+          app_denied = rules["DenyUnsolicitedAppIngress"]
+          assert app_denied["access"] == "Deny" and app_denied["direction"] == "Inbound"
+          print("PASS: compiled template contains only the expected VNet, two subnet NSGs, and intended ingress rules.")
+          PY
